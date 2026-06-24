@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Image Studio — Gallery</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#0d0f14; color:#e6e6e6;
+         font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  header { position:sticky; top:0; z-index:5; padding:14px 20px;
+           background:#12151c; border-bottom:1px solid #232838;
+           display:flex; align-items:center; gap:14px; }
+  header h1 { font-size:16px; margin:0; font-weight:600; letter-spacing:.3px; }
+  header .meta { color:#8a93a6; font-size:12px; }
+  header .dot { width:8px;height:8px;border-radius:50%;background:#3ad17a;
+                box-shadow:0 0 8px #3ad17a; }
+  #grid { display:grid; gap:14px; padding:18px;
+          grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); }
+  .card { background:#161a23; border:1px solid #232838; border-radius:10px;
+          overflow:hidden; display:flex; flex-direction:column;
+          transition:transform .12s, border-color .12s; }
+  .card:hover { transform:translateY(-2px); border-color:#3a4f78; }
+  .card img { width:100%; aspect-ratio:1/1; object-fit:cover; cursor:zoom-in;
+              background:#0d0f14; display:block; }
+  .info { padding:10px 12px; }
+  .prompt { font-size:12.5px; color:#cfd6e4; max-height:4.5em; overflow:hidden; }
+  .tags { margin-top:8px; display:flex; flex-wrap:wrap; gap:6px; }
+  .tag { font-size:10.5px; color:#9fb0d0; background:#1d2433; border:1px solid #2a3346;
+         padding:2px 7px; border-radius:99px; }
+  .empty { color:#8a93a6; padding:40px; text-align:center; grid-column:1/-1; }
+  /* lightbox */
+  #lb { position:fixed; inset:0; background:rgba(5,6,10,.92); display:none;
+        align-items:center; justify-content:center; z-index:20; padding:24px; }
+  #lb.open { display:flex; }
+  #lb img { max-width:95vw; max-height:80vh; border-radius:8px; }
+  #lb .cap { position:fixed; bottom:16px; left:50%; transform:translateX(-50%);
+             max-width:90vw; color:#cfd6e4; font-size:13px; text-align:center;
+             background:#12151c; border:1px solid #232838; padding:8px 14px; border-radius:8px; }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot"></span>
+  <h1>Image Studio</h1>
+  <span class="meta" id="status">loading…</span>
+</header>
+<div id="grid"><div class="empty">Scanning for images…</div></div>
+<div id="lb"><img id="lbimg"><div class="cap" id="lbcap"></div></div>
+
+<script>
+const grid = document.getElementById('grid');
+const statusEl = document.getElementById('status');
+const lb = document.getElementById('lb'), lbimg = document.getElementById('lbimg'), lbcap = document.getElementById('lbcap');
+const sidecarCache = {};
+let lastKey = '';
+
+lb.addEventListener('click', () => lb.classList.remove('open'));
+
+async function sidecar(name) {
+  if (name in sidecarCache) return sidecarCache[name];
+  try {
+    const r = await fetch('/img/' + encodeURIComponent(name) + '.json', {cache:'no-store'});
+    sidecarCache[name] = r.ok ? await r.json() : null;
+  } catch { sidecarCache[name] = null; }
+  return sidecarCache[name];
+}
+
+function openLB(src, capText) {
+  lbimg.src = src; lbcap.textContent = capText || ''; lb.classList.add('open');
+}
+
+async function refresh() {
+  let items;
+  try {
+    const r = await fetch('/list/?t=' + Date.now(), {cache:'no-store'});
+    items = await r.json();
+  } catch (e) { statusEl.textContent = 'gallery offline'; return; }
+
+  const pngs = items
+    .filter(i => i.type === 'file' && /\.png$/i.test(i.name))
+    .sort((a, b) => new Date(b.mtime) - new Date(a.mtime));
+
+  const key = pngs.map(p => p.name + p.mtime).join('|');
+  statusEl.textContent = pngs.length + ' image' + (pngs.length===1?'':'s') + ' · auto-refresh 4s';
+  if (key === lastKey) return;          // nothing changed, skip re-render
+  lastKey = key;
+
+  if (!pngs.length) { grid.innerHTML = '<div class="empty">No images yet — generate something!</div>'; return; }
+
+  const cards = await Promise.all(pngs.map(async p => {
+    const meta = await sidecar(p.name);
+    const url = '/img/' + encodeURIComponent(p.name);
+    const prompt = meta?.prompt ? meta.prompt : '(no prompt recorded)';
+    const tags = [];
+    if (meta?.model) tags.push(meta.model);
+    if (meta?.seed != null) tags.push('seed ' + meta.seed);
+    if (meta?.steps) tags.push(meta.steps + ' steps');
+    if (meta?.size) tags.push(meta.size);
+    const cap = prompt.replace(/"/g,'&quot;');
+    return `<div class="card">
+        <img src="${url}" loading="lazy" data-cap="${cap}" data-url="${url}">
+        <div class="info">
+          <div class="prompt">${prompt.replace(/</g,'&lt;')}</div>
+          <div class="tags">${tags.map(t=>`<span class="tag">${t}</span>`).join('')}</div>
+        </div></div>`;
+  }));
+  grid.innerHTML = cards.join('');
+  grid.querySelectorAll('img').forEach(img =>
+    img.addEventListener('click', () => openLB(img.dataset.url, img.dataset.cap)));
+}
+
+refresh();
+setInterval(refresh, 4000);
+</script>
+</body>
+</html>
